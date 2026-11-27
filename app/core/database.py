@@ -21,9 +21,11 @@ def _create_engine():
         connect_args["check_same_thread"] = False
         kwargs["connect_args"] = connect_args
     else:
-        kwargs["pool_size"] = 20
+        kwargs["pool_size"] = 10
         kwargs["max_overflow"] = 10
         kwargs["pool_timeout"] = 30
+        if "-pooler." in settings.DATABASE_URL:
+            kwargs["connect_args"] = {"statement_cache_size": 0}
     return create_async_engine(settings.DATABASE_URL, **kwargs)
 
 
