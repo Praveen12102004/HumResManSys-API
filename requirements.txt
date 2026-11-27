@@ -1,0 +1,39 @@
+# FastAPI & ASGI
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.10.0
+pydantic-settings>=2.7.0
+email-validator>=2.2.0
+python-multipart>=0.0.19
+
+# Database & Migrations
+sqlalchemy[asyncio]>=2.0.36
+alembic>=1.14.0
+asyncpg>=0.30.0
+psycopg[binary]>=3.2.3
+aiosqlite>=0.20.0
+
+# Security & Auth
+argon2-cffi>=23.1.0
+pyjwt>=2.10.0
+pyotp>=2.9.0
+cryptography>=44.0.0
+
+# Background Processing & Real-Time
+celery>=5.4.0
+redis>=5.2.0
+
+# PDF, Excel, QR & Documents
+reportlab>=4.2.5
+openpyxl>=3.1.5
+qrcode[pil]>=8.0
+pillow>=11.0.0
+
+# Optional S3/MinIO Storage
+boto3>=1.35.0
+
+# Testing & Code Quality
+pytest>=8.3.4
+pytest-asyncio>=0.25.0
+httpx>=0.28.0
+ruff>=0.8.4
