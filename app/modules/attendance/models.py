@@ -35,6 +35,7 @@ class AttendanceRecord(Base, TenantScopedMixin, TimestampMixin):
     employee_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("employees.id", ondelete="CASCADE"), nullable=False)
     client_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("clients.id"), nullable=False)
     worksite_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("worksites.id"), nullable=False)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("projects.id"), nullable=True, index=True)
     shift_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("shifts.id"), nullable=True)
     attendance_date: Mapped[date] = mapped_column(Date, nullable=False)
 
@@ -89,11 +90,15 @@ class AttendanceCorrection(Base, TenantScopedMixin, TimestampMixin):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     attendance_record_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("attendance_records.id", ondelete="CASCADE"), nullable=False)
     employee_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("employees.id"), nullable=False)
+    original_check_in: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    original_check_out: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     requested_check_in: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     requested_check_out: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     reason: Mapped[str] = mapped_column(String(500), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)
+    review_remarks: Mapped[str | None] = mapped_column(String(400), nullable=True)
     reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class LeaveType(Base, TenantScopedMixin, TimestampMixin):
@@ -124,11 +129,17 @@ class LeaveRequest(Base, TenantScopedMixin, TimestampMixin):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     employee_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("employees.id", ondelete="CASCADE"), nullable=False, index=True)
     leave_type_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("leave_types.id"), nullable=False)
+    request_category: Mapped[str] = mapped_column(String(20), default="leave", server_default="leave", nullable=False)
+    # leave | permission
     start_date: Mapped[date] = mapped_column(Date, nullable=False)
     end_date: Mapped[date] = mapped_column(Date, nullable=False)
     total_days: Mapped[Decimal] = mapped_column(Numeric(5, 1), nullable=False)
+    permission_hours: Mapped[Decimal | None] = mapped_column(Numeric(4, 1), nullable=True)
+    start_time_str: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    end_time_str: Mapped[str | None] = mapped_column(String(10), nullable=True)
     reason: Mapped[str] = mapped_column(String(500), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="pending", nullable=False)  # pending | approved | rejected | cancelled
+    approval_remarks: Mapped[str | None] = mapped_column(String(400), nullable=True)
     reviewed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
 
 

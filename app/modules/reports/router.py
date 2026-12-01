@@ -5,10 +5,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.deps import require_permissions
 from app.core.permissions import CurrentUser
-from app.modules.attendance.models import AttendanceRecord
+from app.modules.attendance.models import AttendanceRecord, LeaveRequest
+from app.modules.clients.models import Client
+from app.modules.deployment.models import Deployment, ManpowerRequirement
 from app.modules.employees.models import Employee
 from app.modules.finance.models import Invoice
 from app.modules.payroll.models import PayrollRecord
+from app.modules.projects.models import Project
 from app.shared.audit import record_audit_log
 from app.shared.excel_generator import generate_csv_report, generate_excel_report
 
@@ -64,6 +67,63 @@ async def export_report(
         rows = [
             [e.employee_code, e.full_name, float(r.payable_days), float(r.gross_earnings), float(r.pf_employee), float(r.esi_employee), float(r.total_deductions), float(r.net_salary)]
             for r, e in recs
+        ]
+    elif report_type == "projects":
+        projs = (
+            await db.execute(
+                select(Project).where(Project.organization_id == org_id, Project.deleted_at.is_(None))
+            )
+        ).scalars().all()
+        clients = {c.id: c.trade_name for c in (await db.execute(select(Client).where(Client.organization_id == org_id))).scalars().all()}
+        deps = (await db.execute(select(Deployment).where(Deployment.organization_id == org_id, Deployment.status == "active"))).scalars().all()
+        headers = ["Project Code", "Project Name", "Client", "Start Date", "Required", "Deployed", "Vacancies", "Status"]
+        rows = [
+            [
+                p.project_code,
+                p.name,
+                clients.get(p.client_id, "-"),
+                p.start_date.isoformat(),
+                p.required_headcount,
+                sum(1 for d in deps if d.project_id == p.id),
+                max(0, p.required_headcount - sum(1 for d in deps if d.project_id == p.id)),
+                p.status,
+            ]
+            for p in projs
+        ]
+    elif report_type == "allocations":
+        deps = (
+            await db.execute(
+                select(Deployment, Employee)
+                .join(Employee, Employee.id == Deployment.employee_id)
+                .where(Deployment.organization_id == org_id)
+                .order_by(Deployment.start_date.desc())
+            )
+        ).all()
+        headers = ["Employee Code", "Employee Name", "Role", "Type", "Start Date", "Release Date", "Status", "Reason"]
+        rows = [
+            [e.employee_code, e.full_name, d.role_title, d.deployment_type, d.start_date.isoformat(), (d.actual_release_date or d.end_date or "").__str__(), d.status, d.release_reason or ""]
+            for d, e in deps
+        ]
+    elif report_type == "requirements":
+        reqs = (await db.execute(select(ManpowerRequirement).where(ManpowerRequirement.organization_id == org_id))).scalars().all()
+        headers = ["Role", "Skill", "Urgency", "Required", "Fulfilled", "Start Date", "Status"]
+        rows = [
+            [r.role_title, r.skill_category, r.urgency, r.required_count, r.fulfilled_count, r.start_date.isoformat(), r.status]
+            for r in reqs
+        ]
+    elif report_type == "leave":
+        lvs = (
+            await db.execute(
+                select(LeaveRequest, Employee)
+                .join(Employee, Employee.id == LeaveRequest.employee_id)
+                .where(LeaveRequest.organization_id == org_id)
+                .order_by(LeaveRequest.start_date.desc())
+            )
+        ).all()
+        headers = ["Employee Code", "Employee Name", "Category", "Start Date", "End Date", "Days", "Hours", "Status", "Reason"]
+        rows = [
+            [e.employee_code, e.full_name, lv.request_category, lv.start_date.isoformat(), lv.end_date.isoformat(), float(lv.total_days), float(lv.permission_hours or 0), lv.status, lv.reason]
+            for lv, e in lvs
         ]
     else:
         inv_q = select(Invoice).where(Invoice.organization_id == org_id)

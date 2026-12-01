@@ -11,9 +11,16 @@ from app.modules.attendance.models import (  # noqa: F401
     ReplacementAssignment,
     ReplacementRequest,
 )
-from app.modules.clients.models import Client, ClientContract, ContractRate  # noqa: F401
+from app.modules.clients.models import (  # noqa: F401
+    Client,
+    ClientCommunication,
+    ClientContact,
+    ClientContract,
+    ContractRate,
+)
 from app.modules.deployment.models import (  # noqa: F401
     Deployment,
+    Holiday,
     ManpowerRequirement,
     Shift,
     ShiftAssignment,
@@ -48,6 +55,7 @@ from app.modules.payroll.models import (  # noqa: F401
     SalaryStructure,
     StatutoryConfiguration,
 )
+from app.modules.projects.models import Project  # noqa: F401
 from app.modules.tasks.models import IncidentReport, Task  # noqa: F401
 from app.modules.users.models import AuditLog, RefreshToken, Role, User, UserRole  # noqa: F401
 from app.modules.worksites.models import Department, Geofence, Worksite  # noqa: F401

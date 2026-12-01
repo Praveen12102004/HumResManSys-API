@@ -21,6 +21,7 @@ from app.modules.leave.router import router as leave_router
 from app.modules.notifications.router import router as notifications_router
 from app.modules.organizations.router import router as org_router
 from app.modules.payroll.router import router as payroll_router
+from app.modules.projects.router import router as projects_router
 from app.modules.recruitment.router import router as recruitment_router
 from app.modules.replacements.router import router as replacements_router
 from app.modules.reports.router import router as reports_router
@@ -66,6 +67,7 @@ for router in [
     org_router,
     admin_router,
     clients_router,
+    projects_router,
     worksites_router,
     employees_router,
     recruitment_router,

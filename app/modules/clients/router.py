@@ -12,7 +12,13 @@ from app.core.database import get_db
 from app.core.deps import require_permissions
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from app.core.permissions import CurrentUser
-from app.modules.clients.models import Client, ClientContract, ContractRate
+from app.modules.clients.models import (
+    Client,
+    ClientCommunication,
+    ClientContact,
+    ClientContract,
+    ContractRate,
+)
 from app.shared.audit import record_audit_log
 from app.shared.schemas import PaginatedResponse
 
@@ -339,3 +345,137 @@ async def add_contract_rate(
     db.add(rate)
     await db.flush()
     return ContractRateResponse(id=rate.id, **payload.model_dump())
+
+
+class ClientContactCreate(BaseModel):
+    client_id: UUID
+    full_name: str
+    role_type: str = "operations"
+    designation: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    is_primary: bool = False
+
+
+class ClientCommunicationCreate(BaseModel):
+    client_id: UUID
+    project_id: UUID | None = None
+    requirement_id: UUID | None = None
+    comm_type: str = "follow_up"
+    subject: str
+    summary: str
+    follow_up_date: date | None = None
+
+
+@router.get("/{client_id}/contacts", response_model=list[dict])
+async def list_client_contacts(
+    client_id: UUID,
+    current_user: CurrentUser = Depends(require_permissions("clients:view")),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.client_id and current_user.client_id != client_id:
+        raise ForbiddenError("Cannot view contacts for another client")
+    rows = (
+        await db.execute(
+            select(ClientContact).where(
+                ClientContact.organization_id == current_user.organization_id,
+                ClientContact.client_id == client_id,
+            )
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": str(c.id),
+            "client_id": str(c.client_id),
+            "full_name": c.full_name,
+            "role_type": c.role_type,
+            "designation": c.designation,
+            "email": c.email,
+            "phone": c.phone,
+            "is_primary": c.is_primary,
+        }
+        for c in rows
+    ]
+
+
+@router.post("/contacts", status_code=201)
+async def add_client_contact(
+    payload: ClientContactCreate,
+    current_user: CurrentUser = Depends(require_permissions("clients:edit")),
+    db: AsyncSession = Depends(get_db),
+):
+    contact = ClientContact(organization_id=current_user.organization_id, **payload.model_dump())
+    db.add(contact)
+    await db.flush()
+    return {"id": str(contact.id)}
+
+
+@router.get("/{client_id}/communications", response_model=list[dict])
+async def list_client_communications(
+    client_id: UUID,
+    current_user: CurrentUser = Depends(require_permissions("clients:view")),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.client_id and current_user.client_id != client_id:
+        raise ForbiddenError("Cannot view communications for another client")
+    rows = (
+        await db.execute(
+            select(ClientCommunication)
+            .where(
+                ClientCommunication.organization_id == current_user.organization_id,
+                ClientCommunication.client_id == client_id,
+            )
+            .order_by(ClientCommunication.created_at.desc())
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": str(cm.id),
+            "client_id": str(cm.client_id),
+            "project_id": str(cm.project_id) if cm.project_id else None,
+            "requirement_id": str(cm.requirement_id) if cm.requirement_id else None,
+            "comm_type": cm.comm_type,
+            "subject": cm.subject,
+            "summary": cm.summary,
+            "follow_up_date": cm.follow_up_date.isoformat() if cm.follow_up_date else None,
+            "status": cm.status,
+            "created_at": cm.created_at.isoformat(),
+        }
+        for cm in rows
+    ]
+
+
+@router.post("/communications", status_code=201)
+async def log_client_communication(
+    payload: ClientCommunicationCreate,
+    current_user: CurrentUser = Depends(require_permissions("clients:edit")),
+    db: AsyncSession = Depends(get_db),
+):
+    cm = ClientCommunication(
+        organization_id=current_user.organization_id,
+        logged_by_user_id=current_user.id,
+        **payload.model_dump(),
+    )
+    db.add(cm)
+    await db.flush()
+    return {"id": str(cm.id), "status": cm.status}
+
+
+@router.patch("/communications/{comm_id}/resolve", response_model=dict)
+async def resolve_client_communication(
+    comm_id: UUID,
+    current_user: CurrentUser = Depends(require_permissions("clients:edit")),
+    db: AsyncSession = Depends(get_db),
+):
+    cm = (
+        await db.execute(
+            select(ClientCommunication).where(
+                ClientCommunication.id == comm_id,
+                ClientCommunication.organization_id == current_user.organization_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not cm:
+        raise NotFoundError("Communication log not found")
+    cm.status = "resolved"
+    return {"id": str(cm.id), "status": cm.status}

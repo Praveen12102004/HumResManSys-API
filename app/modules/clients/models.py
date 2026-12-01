@@ -33,6 +33,44 @@ class Client(Base, TenantScopedMixin, TimestampMixin, SoftDeleteMixin):
     status: Mapped[str] = mapped_column(String(40), default="active", nullable=False)
 
 
+class ClientContact(Base, TenantScopedMixin, TimestampMixin):
+    """Role-based client contacts: HR, Site Coordinator, Operations, Decision Maker."""
+
+    __tablename__ = "client_contacts"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    client_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("clients.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    full_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    role_type: Mapped[str] = mapped_column(String(50), default="operations", nullable=False)
+    # hr | site_coordinator | operations | decision_maker
+    designation: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+
+class ClientCommunication(Base, TenantScopedMixin, TimestampMixin):
+    """Client enquiries, meetings, calls, requirement clarifications & escalation follow-ups."""
+
+    __tablename__ = "client_communications"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    client_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("clients.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    requirement_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    comm_type: Mapped[str] = mapped_column(String(40), default="follow_up", nullable=False)
+    # enquiry | meeting | call | clarification | confirmation | escalation | feedback
+    subject: Mapped[str] = mapped_column(String(220), nullable=False)
+    summary: Mapped[str] = mapped_column(String(1500), nullable=False)
+    follow_up_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="open", nullable=False)  # open | resolved
+    logged_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+
+
 class ClientContract(Base, TenantScopedMixin, TimestampMixin, SoftDeleteMixin):
     __tablename__ = "client_contracts"
     __table_args__ = (
@@ -65,7 +103,7 @@ class ContractRate(Base, TenantScopedMixin, TimestampMixin):
     )
     worksite_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("worksites.id"), nullable=True)
     skill_category: Mapped[str] = mapped_column(String(120), nullable=False)
-    billing_unit: Mapped[str] = mapped_column(String(20), default="monthly", nullable=False)  # monthly | daily | hourly
+    billing_unit: Mapped[str] = mapped_column(String(20), default="monthly", nullable=False)
     base_rate: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     overtime_rate: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)
     holiday_rate: Mapped[Decimal] = mapped_column(Numeric(14, 2), default=Decimal("0.00"), nullable=False)

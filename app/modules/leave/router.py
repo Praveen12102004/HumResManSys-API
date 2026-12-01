@@ -28,8 +28,12 @@ router = APIRouter(prefix="/leave", tags=["Leave Management"])
 class LeaveApplyRequest(BaseModel):
     employee_id: UUID | None = None
     leave_type_id: UUID
+    request_category: str = "leave"  # leave | permission
     start_date: date
     end_date: date
+    permission_hours: Decimal | None = None
+    start_time_str: str | None = None
+    end_time_str: str | None = None
     reason: str
 
 
@@ -39,11 +43,16 @@ class LeaveRequestResponse(BaseModel):
     employee_name: str | None = None
     leave_type_id: UUID
     leave_type_name: str | None = None
+    request_category: str = "leave"
     start_date: date
     end_date: date
     total_days: Decimal
+    permission_hours: Decimal | None = None
+    start_time_str: str | None = None
+    end_time_str: str | None = None
     reason: str
     status: str
+    approval_remarks: str | None = None
 
 
 @router.get("/types", response_model=list[dict])
@@ -114,11 +123,16 @@ async def list_leave_requests(
             employee_name=emps.get(r.employee_id),
             leave_type_id=r.leave_type_id,
             leave_type_name=types.get(r.leave_type_id),
+            request_category=r.request_category,
             start_date=r.start_date,
             end_date=r.end_date,
             total_days=r.total_days,
+            permission_hours=r.permission_hours,
+            start_time_str=r.start_time_str,
+            end_time_str=r.end_time_str,
             reason=r.reason,
             status=r.status,
+            approval_remarks=r.approval_remarks,
         )
         for r in rows
     ]
@@ -136,14 +150,22 @@ async def apply_leave(
     if payload.end_date < payload.start_date:
         raise BusinessRuleError("End date must be on or after start date")
 
-    days = Decimal((payload.end_date - payload.start_date).days + 1)
+    days = (
+        Decimal("0.0")
+        if payload.request_category == "permission"
+        else Decimal((payload.end_date - payload.start_date).days + 1)
+    )
     req = LeaveRequest(
         organization_id=current_user.organization_id,
         employee_id=emp_id,
         leave_type_id=payload.leave_type_id,
+        request_category=payload.request_category,
         start_date=payload.start_date,
         end_date=payload.end_date,
         total_days=days,
+        permission_hours=payload.permission_hours,
+        start_time_str=payload.start_time_str,
+        end_time_str=payload.end_time_str,
         reason=payload.reason,
     )
     db.add(req)
@@ -152,11 +174,16 @@ async def apply_leave(
         id=req.id,
         employee_id=req.employee_id,
         leave_type_id=req.leave_type_id,
+        request_category=req.request_category,
         start_date=req.start_date,
         end_date=req.end_date,
         total_days=req.total_days,
+        permission_hours=req.permission_hours,
+        start_time_str=req.start_time_str,
+        end_time_str=req.end_time_str,
         reason=req.reason,
         status=req.status,
+        approval_remarks=req.approval_remarks,
     )
 
 
@@ -164,6 +191,7 @@ async def apply_leave(
 async def decide_leave(
     request_id: UUID,
     decision: str = Query("approved", pattern="^(approved|rejected)$"),
+    remarks: str | None = None,
     current_user: CurrentUser = Depends(require_permissions("leave:approve")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -181,6 +209,7 @@ async def decide_leave(
         raise BusinessRuleError("Leave request has already been processed")
 
     req.status = decision
+    req.approval_remarks = remarks
     req.reviewed_by_user_id = current_user.id
 
     if decision == "approved":

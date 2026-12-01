@@ -18,6 +18,11 @@ ALL_PERMISSIONS: list[str] = [
     "contracts:create",
     "contracts:edit",
     "contracts:approve",
+    # Projects
+    "projects:view",
+    "projects:create",
+    "projects:edit",
+    "projects:manage",
     # Worksites
     "worksites:view",
     "worksites:create",
@@ -108,6 +113,7 @@ ROLE_PERMISSION_MAP: dict[str, list[str]] = {
     ],
     "operations_manager": [
         "dashboard:view", "analytics:view", "clients:view", "contracts:view",
+        "projects:view", "projects:create", "projects:edit", "projects:manage",
         "worksites:view", "worksites:create", "worksites:edit",
         "employees:view", "deployment:view", "deployment:assign", "deployment:approve",
         "shifts:view", "shifts:manage",
@@ -115,6 +121,28 @@ ROLE_PERMISSION_MAP: dict[str, list[str]] = {
         "leave:view", "leave:approve",
         "replacements:view", "replacements:recommend", "replacements:approve",
         "tasks:view", "tasks:create", "tasks:verify",
+        "reports:view", "reports:export", "notifications:view",
+    ],
+    "project_manager": [
+        "dashboard:view", "analytics:view", "clients:view", "clients:edit", "contracts:view",
+        "projects:view", "projects:create", "projects:edit", "projects:manage",
+        "worksites:view", "worksites:create", "worksites:edit",
+        "employees:view", "deployment:view", "deployment:assign", "deployment:approve",
+        "shifts:view", "shifts:manage",
+        "attendance:view", "attendance:edit", "attendance:approve",
+        "leave:view", "leave:approve",
+        "replacements:view", "replacements:recommend", "replacements:approve",
+        "tasks:view", "tasks:create", "tasks:verify",
+        "documents:view", "reports:view", "reports:export", "notifications:view",
+    ],
+    "client_manager": [
+        "dashboard:view", "analytics:view",
+        "clients:view", "clients:create", "clients:edit", "contracts:view",
+        "projects:view", "projects:create", "projects:edit",
+        "worksites:view", "worksites:create", "worksites:edit",
+        "employees:view", "deployment:view", "deployment:assign",
+        "shifts:view", "attendance:view", "leave:view",
+        "replacements:view", "replacements:recommend",
         "reports:view", "reports:export", "notifications:view",
     ],
     "site_supervisor": [

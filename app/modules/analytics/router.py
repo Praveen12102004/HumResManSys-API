@@ -10,9 +10,11 @@ from app.core.deps import get_current_user, require_permissions
 from app.core.permissions import CurrentUser
 from app.modules.attendance.models import AttendanceRecord, LeaveRequest, ReplacementRequest
 from app.modules.clients.models import Client, ClientContract
+from app.modules.deployment.models import Deployment, ManpowerRequirement
 from app.modules.employees.models import Employee, EmployeeDocument
 from app.modules.finance.models import Expense, Invoice
 from app.modules.payroll.models import PayrollRecord
+from app.modules.projects.models import Project
 from app.modules.worksites.models import Worksite
 
 router = APIRouter(prefix="/analytics", tags=["Analytics, Dashboard & Intelligent Suggestions"])
@@ -73,6 +75,48 @@ async def executive_dashboard(
     sites = (await db.execute(sites_q)).scalars().all()
     total_required = sum(s.required_headcount for s in sites)
     open_positions = max(0, total_required - deployed_workers)
+    available_pool = sum(1 for e in employees if e.status == "available")
+
+    proj_q = select(Project).where(Project.organization_id == org_id, Project.deleted_at.is_(None), Project.status == "active")
+    if current_user.client_id:
+        proj_q = proj_q.where(Project.client_id == current_user.client_id)
+    active_projects = len((await db.execute(proj_q)).scalars().all())
+
+    missing_punches = (
+        await db.execute(
+            select(func.count())
+            .select_from(AttendanceRecord)
+            .where(
+                AttendanceRecord.organization_id == org_id,
+                AttendanceRecord.check_in_at.is_not(None),
+                AttendanceRecord.check_out_at.is_(None),
+            )
+        )
+    ).scalar_one()
+
+    pending_requirements = (
+        await db.execute(
+            select(func.count())
+            .select_from(ManpowerRequirement)
+            .where(
+                ManpowerRequirement.organization_id == org_id,
+                ManpowerRequirement.status.in_(["received", "reviewed", "planned", "partially_fulfilled", "open"]),
+            )
+        )
+    ).scalar_one()
+
+    upcoming_releases = (
+        await db.execute(
+            select(Deployment, Employee)
+            .join(Employee, Employee.id == Deployment.employee_id)
+            .where(
+                Deployment.organization_id == org_id,
+                Deployment.status == "active",
+                Deployment.planned_release_date.is_not(None),
+                Deployment.planned_release_date <= today + timedelta(days=14),
+            )
+        )
+    ).all()
 
     # Financial KPIs (hidden from roles without finance/payroll permissions unless client finance)
     monthly_payroll = 0.0
@@ -139,6 +183,10 @@ async def executive_dashboard(
             "on_leave": on_leave,
             "open_positions": open_positions,
             "pending_replacements": pending_replacements,
+            "active_projects": active_projects,
+            "available_pool": available_pool,
+            "missing_punches": missing_punches,
+            "pending_requirements": pending_requirements,
             "monthly_payroll": monthly_payroll,
             "client_revenue": client_revenue,
             "outstanding_invoices": outstanding_invoices,
@@ -147,6 +195,14 @@ async def executive_dashboard(
         },
         "attendance_trend": trend,
         "client_distribution": client_dist,
+        "upcoming_releases": [
+            {
+                "employee_name": emp.full_name,
+                "role_title": dep.role_title,
+                "planned_release_date": dep.planned_release_date.isoformat() if dep.planned_release_date else None,
+            }
+            for dep, emp in upcoming_releases
+        ],
     }
 
 

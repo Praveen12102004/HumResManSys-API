@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from math import ceil
 from uuid import UUID
 
@@ -12,8 +12,9 @@ from app.core.deps import require_permissions
 from app.core.exceptions import BusinessRuleError, ForbiddenError, NotFoundError
 from app.core.permissions import CurrentUser
 from app.modules.attendance.models import AttendanceCorrection, AttendanceRecord
-from app.modules.attendance.service import process_punch_in, process_punch_out
+from app.modules.attendance.service import compute_shift_metrics, process_punch_in, process_punch_out
 from app.modules.clients.models import Client
+from app.modules.deployment.models import Shift
 from app.modules.employees.models import Employee
 from app.modules.worksites.models import Worksite
 from app.shared.audit import record_audit_log
@@ -423,6 +424,8 @@ async def request_attendance_correction(
         organization_id=current_user.organization_id,
         attendance_record_id=rec.id,
         employee_id=rec.employee_id,
+        original_check_in=rec.check_in_at,
+        original_check_out=rec.check_out_at,
         requested_check_in=payload.requested_check_in,
         requested_check_out=payload.requested_check_out,
         reason=payload.reason,
@@ -430,3 +433,130 @@ async def request_attendance_correction(
     db.add(corr)
     await db.flush()
     return {"id": str(corr.id), "status": corr.status}
+
+
+@router.get("/corrections", response_model=list[dict])
+async def list_attendance_corrections(
+    current_user: CurrentUser = Depends(require_permissions("attendance:view")),
+    db: AsyncSession = Depends(get_db),
+):
+    q = select(AttendanceCorrection).where(AttendanceCorrection.organization_id == current_user.organization_id)
+    if current_user.is_employee_only() and current_user.employee_id:
+        q = q.where(AttendanceCorrection.employee_id == current_user.employee_id)
+    rows = (await db.execute(q.order_by(AttendanceCorrection.created_at.desc()))).scalars().all()
+    emps = {e.id: e.full_name for e in (await db.execute(select(Employee).where(Employee.organization_id == current_user.organization_id))).scalars().all()}
+    return [
+        {
+            "id": str(c.id),
+            "attendance_record_id": str(c.attendance_record_id),
+            "employee_id": str(c.employee_id),
+            "employee_name": emps.get(c.employee_id),
+            "original_check_in": c.original_check_in.isoformat() if c.original_check_in else None,
+            "original_check_out": c.original_check_out.isoformat() if c.original_check_out else None,
+            "requested_check_in": c.requested_check_in.isoformat() if c.requested_check_in else None,
+            "requested_check_out": c.requested_check_out.isoformat() if c.requested_check_out else None,
+            "reason": c.reason,
+            "status": c.status,
+            "review_remarks": c.review_remarks,
+        }
+        for c in rows
+    ]
+
+
+@router.post("/corrections/{correction_id}/decision", response_model=dict)
+async def decide_attendance_correction(
+    correction_id: UUID,
+    decision: str = Query("approved", pattern="^(approved|rejected)$"),
+    remarks: str | None = None,
+    current_user: CurrentUser = Depends(require_permissions("attendance:approve")),
+    db: AsyncSession = Depends(get_db),
+):
+    corr = (
+        await db.execute(
+            select(AttendanceCorrection).where(
+                AttendanceCorrection.id == correction_id,
+                AttendanceCorrection.organization_id == current_user.organization_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not corr:
+        raise NotFoundError("Correction request not found")
+    if corr.status != "pending":
+        raise BusinessRuleError("Correction request already processed")
+
+    rec = (
+        await db.execute(select(AttendanceRecord).where(AttendanceRecord.id == corr.attendance_record_id))
+    ).scalar_one()
+    if rec.is_locked:
+        raise BusinessRuleError("Attendance record is locked")
+
+    corr.status = decision
+    corr.review_remarks = remarks
+    corr.reviewed_by_user_id = current_user.id
+    corr.reviewed_at = datetime.now(UTC)
+
+    if decision == "approved":
+        if corr.requested_check_in:
+            rec.check_in_at = corr.requested_check_in
+        if corr.requested_check_out:
+            rec.check_out_at = corr.requested_check_out
+        if rec.check_in_at and rec.check_out_at:
+            shift = (
+                (await db.execute(select(Shift).where(Shift.id == rec.shift_id))).scalar_one_or_none()
+                if rec.shift_id
+                else None
+            )
+            ci = rec.check_in_at.replace(tzinfo=UTC) if rec.check_in_at.tzinfo is None else rec.check_in_at
+            co = rec.check_out_at.replace(tzinfo=UTC) if rec.check_out_at.tzinfo is None else rec.check_out_at
+            w, late, early, ot = compute_shift_metrics(check_in_at=ci, check_out_at=co, shift=shift)
+            rec.working_minutes = w
+            rec.late_minutes = late
+            rec.early_exit_minutes = early
+            rec.overtime_minutes = ot
+            rec.status = "late" if late > 0 else "present"
+        rec.approval_status = "supervisor_approved"
+
+    await record_audit_log(
+        db,
+        organization_id=current_user.organization_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        action=f"attendance_correction.{decision}",
+        entity_type="attendance_correction",
+        entity_id=str(corr.id),
+        previous_value={"check_in": corr.original_check_in.isoformat() if corr.original_check_in else None},
+        new_value={"check_in": rec.check_in_at.isoformat() if rec.check_in_at else None, "remarks": remarks},
+    )
+    return {"id": str(corr.id), "status": corr.status}
+
+
+@router.get("/missed-punches", response_model=list[dict])
+async def list_missed_punches(
+    current_user: CurrentUser = Depends(require_permissions("attendance:view")),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(AttendanceRecord, Employee)
+            .join(Employee, Employee.id == AttendanceRecord.employee_id)
+            .where(
+                AttendanceRecord.organization_id == current_user.organization_id,
+                AttendanceRecord.check_in_at.is_not(None),
+                AttendanceRecord.check_out_at.is_(None),
+            )
+            .order_by(AttendanceRecord.attendance_date.desc())
+        )
+    ).all()
+    return [
+        {
+            "attendance_id": str(a.id),
+            "employee_id": str(e.id),
+            "employee_code": e.employee_code,
+            "employee_name": e.full_name,
+            "attendance_date": a.attendance_date.isoformat(),
+            "check_in_at": a.check_in_at.isoformat() if a.check_in_at else None,
+            "geofence_verified": a.geofence_verified,
+            "status": a.status,
+        }
+        for a, e in rows
+    ]

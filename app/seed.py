@@ -14,16 +14,114 @@ from app.modules.attendance.models import (
     LeaveType,
     ReplacementRequest,
 )
-from app.modules.clients.models import Client, ClientContract, ContractRate
-from app.modules.deployment.models import Deployment, ManpowerRequirement, Shift
+from app.modules.clients.models import (
+    Client,
+    ClientCommunication,
+    ClientContact,
+    ClientContract,
+    ContractRate,
+)
+from app.modules.deployment.models import Deployment, Holiday, ManpowerRequirement, Shift
 from app.modules.employees.models import Applicant, Employee, EmployeeBankDetail, EmployeeSkill
 from app.modules.finance.models import Expense, Invoice, InvoiceItem, LoanAdvance, Notification
 from app.modules.organizations.models import BusinessRule, Organization
 from app.modules.payroll.models import PayrollPeriod, SalaryStructure, StatutoryConfiguration
 from app.modules.payroll.service import run_payroll_calculation
+from app.modules.projects.models import Project
 from app.modules.tasks.models import IncidentReport, Task
 from app.modules.users.models import Role, User, UserRole
 from app.modules.worksites.models import Geofence, Worksite
+
+
+async def ensure_proposal_entities(db, org_id) -> None:
+    """Idempotently seed PM/CM roles, Projects, Client Contacts/Comms, and Holidays on existing DBs."""
+    for code in ("project_manager", "client_manager"):
+        existing_role = (
+            await db.execute(select(Role).where(Role.organization_id == org_id, Role.code == code))
+        ).scalar_one_or_none()
+        if not existing_role:
+            db.add(
+                Role(
+                    organization_id=org_id,
+                    code=code,
+                    name=code.replace("_", " ").title(),
+                    permissions_json=ROLE_PERMISSION_MAP[code],
+                )
+            )
+    await db.flush()
+
+    existing_projects = (
+        await db.execute(select(Project).where(Project.organization_id == org_id))
+    ).scalars().all()
+    if existing_projects:
+        return
+
+    clients = (await db.execute(select(Client).where(Client.organization_id == org_id))).scalars().all()
+    sites = (await db.execute(select(Worksite).where(Worksite.organization_id == org_id))).scalars().all()
+    reqs = (await db.execute(select(ManpowerRequirement).where(ManpowerRequirement.organization_id == org_id))).scalars().all()
+    deps = (await db.execute(select(Deployment).where(Deployment.organization_id == org_id, Deployment.status == "active"))).scalars().all()
+    today = date.today()
+
+    for idx, cl in enumerate(clients):
+        ws = next((s for s in sites if s.client_id == cl.id), None)
+        req = next((r for r in reqs if r.client_id == cl.id), None)
+        proj = Project(
+            organization_id=org_id,
+            project_code=f"PRJ-{101 + idx}",
+            name=f"{cl.trade_name} — {ws.name if ws else 'Core Staffing'}",
+            client_id=cl.id,
+            requirement_id=req.id if req else None,
+            worksite_id=ws.id if ws else None,
+            scope_summary="End-to-end site manpower deployment, shift supervision & daily attendance control.",
+            start_date=today - timedelta(days=90),
+            expected_end_date=today + timedelta(days=275),
+            required_headcount=ws.required_headcount if ws else 5,
+            site_contact_name=cl.contact_name,
+            site_contact_phone=cl.contact_phone,
+            status="active",
+        )
+        db.add(proj)
+        await db.flush()
+        for d in deps:
+            if d.client_id == cl.id and d.project_id is None:
+                d.project_id = proj.id
+                if d.planned_release_date is None:
+                    d.planned_release_date = today + timedelta(days=10 if idx == 0 else 45)
+
+        db.add(
+            ClientContact(
+                organization_id=org_id,
+                client_id=cl.id,
+                full_name=cl.contact_name or "Operations Lead",
+                role_type="decision_maker",
+                designation="Plant / Operations Head",
+                email=cl.contact_email,
+                phone=cl.contact_phone,
+                is_primary=True,
+            )
+        )
+        db.add(
+            ClientCommunication(
+                organization_id=org_id,
+                client_id=cl.id,
+                project_id=proj.id,
+                comm_type="confirmation",
+                subject="Manpower Deployment & Shift Schedule Confirmed",
+                summary="Confirmed day/night shift roster, safety gear checklist, and daily attendance cut-off.",
+                follow_up_date=today + timedelta(days=7),
+                status="open",
+            )
+        )
+
+    db.add(
+        Holiday(
+            organization_id=org_id,
+            holiday_date=date(today.year, 1, 26),
+            name="Republic Day",
+            is_optional=False,
+        )
+    )
+    await db.flush()
 
 
 async def seed_database() -> None:
@@ -32,7 +130,9 @@ async def seed_database() -> None:
             await db.execute(select(Organization).where(Organization.slug == "prav-workforce"))
         ).scalar_one_or_none()
         if existing_org:
-            print("Database already seeded.")
+            await ensure_proposal_entities(db, existing_org.id)
+            await db.commit()
+            print("Database already seeded (proposal modules synchronized).")
             return
 
         org = Organization(
@@ -421,6 +521,7 @@ async def seed_database() -> None:
                 )
             )
 
+        await ensure_proposal_entities(db, org.id)
         await db.commit()
         print("Database seeded successfully.")
 
